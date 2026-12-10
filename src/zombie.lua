@@ -4,6 +4,7 @@ local Utils = require("src.utils")
 local Map = require("src.map")
 local Sprite = require("src.sprite")
 local Effects = require("src.effects")
+local Audio = require("src.audio")
 
 -- Zombie variants. "unlock" is the survival time (seconds) at which a type starts
 -- to appear and "weight" its relative spawn chance. Keep radius below half a tile.
@@ -31,6 +32,7 @@ local MAX_ZOMBIES = 80
 local MIN_SPAWN_DISTANCE = 250      -- keeps spawns outside the visible area
 
 local HIT_FLASH_TIME = 0.1
+local BRUTAL_DEATH_PITCH = 0.75 -- violent deaths sound deeper
 
 -- Knockback is a velocity that fades out quickly. The maximum keeps a step below
 -- one tile, which Map.moveBox needs to stop zombies at walls.
@@ -87,6 +89,7 @@ function Zombie:takeHit(bullet)
 
     self:push(math.cos(bullet.angle), math.sin(bullet.angle), bullet.knockback / self.mass)
     Effects.bloodSpray(bullet.x, bullet.y, bullet.angle)
+    Audio.play("zombie_hit")
     Map.addBloodSplatter(self.x, self.y + self.radius, BLOOD_HIT)
 end
 
@@ -111,6 +114,7 @@ end
 
 function Zombie:die()
     Effects.zombieBurst(self.x, self.y + self.radius, self.hitAngle, self.diesBrutally)
+    Audio.play("zombie_death", self.diesBrutally and BRUTAL_DEATH_PITCH or 1)
     Map.addBloodSplatter(self.x, self.y + self.radius, self.diesBrutally and BLOOD_BRUTAL_DEATH or BLOOD_DEATH)
 end
 

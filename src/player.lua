@@ -4,6 +4,7 @@ local Utils = require("src.utils")
 local Map = require("src.map")
 local Camera = require("src.camera")
 local Effects = require("src.effects")
+local Audio = require("src.audio")
 local Bullet = require("src.bullet")
 local Sprite = require("src.sprite")
 
@@ -110,6 +111,7 @@ function Player.load()
     for slot, name in ipairs(WEAPON_ORDER) do
         local weapon = WEAPONS[name]
         weapon.slot = slot
+        weapon.name = name
         weapon.image = Sprite.fromPixels(weapon.pixels)
         weapon.__index = weapon -- lets guns inherit from their weapon, see newGun
     end
@@ -204,13 +206,17 @@ end
 function Player:shoot()
     local gun, stimmed = self.gun, self:isStimmed()
     if self.shootTimer > 0 or self:isReloading() then return end
-    if gun.magazine == 0 and not stimmed then return end
+    if gun.magazine == 0 and not stimmed then
+        Audio.play("empty")
+        return
+    end
 
     self.shootTimer = self.shootTimer + gun.cooldown * (stimmed and STIM_COOLDOWN_FACTOR or 1)
     self.flashTimer = MUZZLE_FLASH_TIME
     self.kickTimer = KICK_TIME
     if not stimmed then gun.magazine = gun.magazine - 1 end
     Camera.shake(gun.shake, gun.shakeTime)
+    Audio.play(gun.name)
     Effects.shellCasing(self.x, self.y, self.angle)
 
     local isBrutal = gun.brutal or stimmed
@@ -230,6 +236,7 @@ function Player:startReload()
     local hasReserve = gun.infinite or gun.reserve > 0
     if self:isReloading() or gun.magazine == gun.magazineSize or not hasReserve then return end
     self.reloadTimer = gun.reloadTime
+    Audio.play("reload")
 end
 
 local function fillMagazine(gun)
@@ -245,7 +252,10 @@ end
 function Player:updateReload(dt)
     if self:isReloading() then
         self.reloadTimer = math.max(0, self.reloadTimer - dt)
-        if self.reloadTimer == 0 then fillMagazine(self.gun) end
+        if self.reloadTimer == 0 then
+            fillMagazine(self.gun)
+            Audio.play("reload_done")
+        end
     elseif self.gun.magazine == 0 and not self:isStimmed() then
         self:startReload()
     end
@@ -323,6 +333,7 @@ function Player:takeDamage(amount)
     self.health = math.max(0, self.health - amount)
     self.hurtTimer = INVULNERABLE_TIME
     Camera.shake(HURT_SHAKE, HURT_SHAKE_TIME)
+    Audio.play("player_hurt")
 end
 
 function Player:isDead()

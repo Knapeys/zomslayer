@@ -9,6 +9,7 @@ local Zombie = require("src.zombie")
 local Bullet = require("src.bullet")
 local Pickup = require("src.pickup")
 local Effects = require("src.effects")
+local Audio = require("src.audio")
 local UI = require("src.ui")
 
 local MAX_DT = 1 / 30 -- long frames are cut so nothing can jump through a wall
@@ -43,6 +44,7 @@ function love.load()
     Pickup.load()
     Zombie.load()
     UI.load()
+    Audio.load()
     reset()
 end
 
@@ -50,6 +52,7 @@ function love.update(dt)
     dt = math.min(dt, MAX_DT)
     Camera.updateShake(dt) -- effects also finish on the Game Over screen
     Effects.updateAll(dt)
+    Audio.setMusicBoost(state == "playing" and player:isStimmed())
     if state ~= "playing" then return end
     elapsed = elapsed + dt
 
@@ -82,6 +85,7 @@ function love.draw()
 end
 
 function love.keypressed(key)
+    if key == "m" then Audio.toggleMute() end
     if state == "gameover" then
         if key == "r" then reset() end
         return

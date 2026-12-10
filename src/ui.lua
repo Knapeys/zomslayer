@@ -1,6 +1,7 @@
 -- Screen-space interface: HUD, crosshair, hit flash and Game Over overlay.
 
 local Player = require("src.player")
+local Audio = require("src.audio")
 
 local ASSET_PATH = "assets/ui_kit/"
 
@@ -186,6 +187,8 @@ function UI.drawHUD(player, kills, elapsed, threatLevel)
     printAligned("KILLS " .. kills, mediumFont, COLOR_ACCENT, MARGIN - 4, "right")
     printAligned("TIME " .. formatTime(elapsed), smallFont, COLOR_TEXT, MARGIN + 30, "right")
     printAligned("THREAT " .. threatLevel, smallFont, COLOR_MUTED, MARGIN + 54, "right")
+    printAligned(Audio.isMuted() and "[M] SOUND: OFF" or "[M] SOUND: ON", tinyFont, COLOR_MUTED,
+        MARGIN + 82, "right")
 end
 
 function UI.drawCrosshair(x, y)

@@ -5,6 +5,7 @@ local Utils = require("src.utils")
 local Map = require("src.map")
 local Player = require("src.player")
 local Sprite = require("src.sprite")
+local Audio = require("src.audio")
 
 local MEDKIT_HEALTH = 35
 local SHOTGUN_AMMO = 12
@@ -64,6 +65,7 @@ local TYPES = {
         },
     },
     stim = {
+        sound = "stim",
         glow = { 1, 0.1, 0.25 },
         apply = function(player) return player:giveStim() end,
         pixels = {
@@ -113,6 +115,7 @@ function Pickup:update(dt, player)
     elseif Utils.boxesOverlap(self.x, self.y, PICKUP_RADIUS, player.x, player.y, player.radius)
         and self.type.apply(player) then
         self.respawnTimer = love.math.random(RESPAWN_MIN, RESPAWN_MAX)
+        Audio.play(self.type.sound or "pickup")
     end
 end
 
