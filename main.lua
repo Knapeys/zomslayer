@@ -33,6 +33,8 @@ function love.load()
     love.graphics.setLineStyle("rough")
     love.mouse.setVisible(false)
     Map.load()
+    Player.load()
+    Zombie.load()
     UI.load()
     reset()
 end
@@ -55,7 +57,7 @@ end
 
 function love.draw()
     Camera.attach()
-    Map.draw(Camera.x, Camera.y, Camera.viewSize())
+    Map.draw()
     Bullet.drawAll()
     Zombie.drawAll()
     player:draw()

@@ -3,6 +3,7 @@
 local Utils = require("src.utils")
 local Map = require("src.map")
 local Bullet = require("src.bullet")
+local Sprite = require("src.sprite")
 
 -- Weapons are plain data: a new weapon is just a new entry in this table.
 -- spread is the full cone angle in radians, cooldown is in seconds.
@@ -18,17 +19,25 @@ local MAX_HEALTH = 100
 local INVULNERABLE_TIME = 0.6 -- seconds without damage after a hit (i-frames)
 local BLINK_RATE = 12         -- color changes per second while invulnerable
 local PELLET_JITTER = 0.03    -- random angle added to each pellet
-local GUN_LENGTH = 11
-local MUZZLE_FLASH_TIME = 0.05
 
-local COLOR_BODY = { 1, 0.5, 0.1 }
-local COLOR_HURT = { 1, 0.1, 0.1 }
-local COLOR_OUTLINE = { 0.25, 0.06, 0.02 }
-local COLOR_GUN = { 0.85, 0.85, 0.88 }
-local COLOR_MUZZLE = { 1, 0.9, 0.5 }
+local SPRITE_NAME = "survivor_jake"
+local FEET_OFFSET = 1         -- the sprite stands slightly below its collision box
+local WALK_ANIMATION_RATE = 2 -- the walk cycle is sped up to match PLAYER_SPEED
+local WALK_MIN_SPEED = 20     -- slower than this shows the idle animation
+local SHOOT_POSE_TIME = 0.1   -- how long the muzzle flash pose is shown
+local SHOOT_FLASH_FRAME = 1   -- index (from 0) of the shoot frame with the flash
+
+local COLOR_HURT = { 1, 0.1, 0.1, 0.65 }
+local COLOR_MARKER = { 1, 0.5, 0.1, 0.8 }
 
 local Player = {}
 Player.__index = Player
+
+local sheet
+
+function Player.load()
+    sheet = Sprite.load(SPRITE_NAME)
+end
 
 function Player.new(x, y)
     return setmetatable({
@@ -43,6 +52,7 @@ function Player.new(x, y)
         hurtTimer = 0,  -- remaining i-frames
         weapon = WEAPONS.shotgun,
         shootTimer = 0, -- remaining weapon cooldown
+        animationTime = 0,
     }, Player)
 end
 
@@ -71,6 +81,11 @@ function Player:update(dt)
     self.hurtTimer = math.max(0, self.hurtTimer - dt)
     self.shootTimer = math.max(0, self.shootTimer - dt)
     self:move(dt)
+    self.animationTime = self.animationTime + dt * (self:isWalking() and WALK_ANIMATION_RATE or 1)
+end
+
+function Player:isWalking()
+    return self.vx * self.vx + self.vy * self.vy > WALK_MIN_SPEED * WALK_MIN_SPEED
 end
 
 function Player:aimAt(worldX, worldY)
@@ -107,23 +122,20 @@ function Player:hurtRatio()
 end
 
 function Player:draw()
-    local gunX = self.x + math.cos(self.angle) * GUN_LENGTH
-    local gunY = self.y + math.sin(self.angle) * GUN_LENGTH
-
-    if self.weapon.cooldown - self.shootTimer < MUZZLE_FLASH_TIME then
-        love.graphics.setColor(COLOR_MUZZLE)
-        love.graphics.circle("fill", gunX, gunY, 4)
+    local direction = Sprite.directionFromAngle(self.angle)
+    local action, time = self:isWalking() and "walk" or "idle", self.animationTime
+    if self.weapon.cooldown - self.shootTimer < SHOOT_POSE_TIME then
+        action, time = "shoot", (SHOOT_FLASH_FRAME + 0.5) / sheet.clips.shoot[direction].fps
     end
-    love.graphics.setColor(COLOR_GUN)
-    love.graphics.setLineWidth(3)
-    love.graphics.line(self.x, self.y, gunX, gunY)
-    love.graphics.setLineWidth(1)
 
-    love.graphics.setColor(COLOR_OUTLINE)
-    love.graphics.circle("fill", self.x, self.y, self.radius + 1)
-    local blinkOn = math.ceil(self.hurtTimer * BLINK_RATE) % 2 == 0
-    love.graphics.setColor(self.hurtTimer > 0 and blinkOn and COLOR_HURT or COLOR_BODY)
-    love.graphics.circle("fill", self.x, self.y, self.radius)
+    -- Orange ring that keeps the player easy to find inside a horde
+    local feetY = self.y + self.radius + FEET_OFFSET
+    love.graphics.setColor(COLOR_MARKER)
+    love.graphics.ellipse("line", self.x, feetY - 1, self.radius + 2, self.radius / 2 + 1)
+
+    -- Blink red while the i-frames last
+    local blinkOn = self.hurtTimer > 0 and math.ceil(self.hurtTimer * BLINK_RATE) % 2 == 0
+    sheet:draw(action, direction, time, self.x, feetY, 1, blinkOn and COLOR_HURT or nil)
 end
 
 return Player

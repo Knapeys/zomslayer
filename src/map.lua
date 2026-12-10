@@ -6,33 +6,49 @@ local Utils = require("src.utils")
 local TILE_SIZE = 16
 local COLS, ROWS = 60, 43
 
-local FLOOR, WALL, CRATE = 0, 1, 2
+local FLOOR, WALL, OBSTACLE = 0, 1, 2
 
 local SKIN = 0.01               -- tiny gap kept between a box and a wall
 local DIRECT_CHASE_RANGE = 220  -- max distance for walking straight at the player
 local PATH_SAMPLE_STEP = 8      -- spacing of the samples in hasClearPath
 
-local COLOR_CORRIDOR = { 0.15, 0.15, 0.16 }
-local COLOR_WALL_TOP = { 0.27, 0.27, 0.30 }
-local COLOR_WALL_FACE = { 0.19, 0.19, 0.22 }
-local COLOR_CRATE = { 0.34, 0.25, 0.16 }
-local COLOR_CRATE_EDGE = { 0.22, 0.16, 0.10 }
-local COLOR_SPAWN = { 0.45, 0.08, 0.08, 0.35 }
-local COLOR_GRID = { 0, 0, 0, 0.15 }
-local WALL_FACE_HEIGHT = 5
+local ASSET_PATH = "assets/gas_station/"
+local DECOR_SEED = 7            -- fixed seed, so the map looks the same every run
+local PLAIN_TILE_CHANCE = 0.8   -- chance of the first, undamaged floor variant
+local DIRT_NOISE_SCALE = 0.23   -- smaller values give larger dirt patches
+local DIRT_NOISE_LIMIT = 0.62   -- higher values give fewer dirt patches
+
+-- Tints darken the art. Concrete is much brighter than the other floors.
+local TINT_FLOOR = { 0.95, 0.92, 0.95 }
+local TINT_FLOOR_CONCRETE = { 0.62, 0.6, 0.62 }
+local TINT_WALL = { 0.25, 0.24, 0.29 }
+local TINT_DECAL = { 0.7, 0.7, 0.7 }
+local COLOR_WALL_EDGE = { 0.05, 0.05, 0.07 }
+local WALL_EDGE_WIDTH = 2
+
+-- Floor variants as { column, row } in tiles/ground_basic.png. The first one is
+-- the most common, the others add detail.
+local FLOORS = {
+    grass = { { 0, 0 }, { 1, 0 }, { 2, 0 }, { 3, 0 } },
+    dirt = { { 4, 0 }, { 5, 0 }, { 0, 1 }, { 1, 1 } },
+    asphalt = { { 2, 1 }, { 3, 1 }, { 4, 1 }, { 5, 1 }, { 0, 3 }, { 1, 3 } },
+    concrete = { tint = TINT_FLOOR_CONCRETE, { 0, 2 }, { 1, 2 }, { 2, 2 }, { 3, 2 } },
+    sidewalk = { tint = TINT_FLOOR_CONCRETE, { 4, 2 }, { 5, 2 } },
+}
 
 -- The map starts as solid wall. Rooms and corridors are carved out of it.
 -- All rectangles are { x, y, width, height } in tiles.
+-- floor is a key of FLOORS, or "wang" for asphalt with dirt patches.
 local ROOMS = {
-    { 3, 17, 12, 10, color = { 0.21, 0.19, 0.16 } },  -- starting room (west)
-    { 20, 14, 22, 16, color = { 0.18, 0.20, 0.17 } }, -- central arena
-    { 47, 12, 12, 18, color = { 0.17, 0.20, 0.23 } }, -- storage / gas mart (east)
-    { 3, 3, 12, 9, color = { 0.21, 0.17, 0.17 } },    -- north-west room
-    { 20, 3, 14, 7, color = { 0.19, 0.18, 0.21 } },   -- north room
-    { 40, 3, 19, 6, color = { 0.21, 0.20, 0.15 } },   -- north-east room
-    { 3, 31, 14, 11, color = { 0.17, 0.19, 0.20 } },  -- south-west room
-    { 22, 34, 18, 8, color = { 0.21, 0.18, 0.15 } },  -- south room
-    { 46, 34, 13, 8, color = { 0.18, 0.17, 0.20 } },  -- south-east room
+    { 3, 17, 12, 10, floor = "concrete" },      -- starting room (west)
+    { 20, 14, 22, 16, floor = "wang" },         -- central arena
+    { 47, 12, 12, 18, floor = "sidewalk" },     -- storage / gas mart (east)
+    { 3, 3, 12, 9, floor = "dirt" },            -- north-west room
+    { 20, 3, 14, 7, floor = "concrete" },       -- north room
+    { 40, 3, 19, 6, floor = "grass" },          -- north-east room
+    { 3, 31, 14, 11, floor = "grass" },         -- south-west room
+    { 22, 34, 18, 8, floor = "dirt" },          -- south room
+    { 46, 34, 13, 8, floor = "asphalt" },       -- south-east room
 }
 
 local CORRIDORS = {
@@ -44,12 +60,18 @@ local CORRIDORS = {
     { 17, 36, 5, 3 }, { 40, 36, 6, 3 },                  -- southern passage
 }
 
-local CRATES = {
-    { 25, 18, 2, 2 }, { 35, 18, 2, 2 }, { 25, 24, 2, 2 }, { 35, 24, 2, 2 }, -- arena cover
-    { 50, 15, 6, 1 }, { 50, 18, 6, 1 }, { 50, 25, 6, 1 }, { 50, 28, 4, 1 }, -- mart shelves
-    { 4, 18, 2, 1 }, { 12, 25, 2, 1 },
-    { 11, 4, 2, 2 }, { 30, 4, 2, 1 }, { 48, 5, 3, 1 },
-    { 11, 34, 2, 2 }, { 28, 38, 3, 1 }, { 50, 37, 2, 2 },
+-- Obstacles block movement and bullets. prop is an image in props/, repeated to
+-- fill the rectangle (barricade_wood and barrier_concrete are 2 tiles wide).
+local OBSTACLES = {
+    { 25, 18, 2, 2, prop = "crate" }, { 35, 18, 2, 2, prop = "barrel_rusty" },        -- arena cover
+    { 25, 24, 2, 2, prop = "barrel_toxic" }, { 35, 24, 2, 2, prop = "crate" },
+    { 50, 15, 6, 1, prop = "crate" }, { 50, 18, 6, 1, prop = "barricade_wood" },      -- mart shelves
+    { 50, 25, 6, 1, prop = "barrel_rusty" }, { 50, 28, 4, 1, prop = "barricade_wood" },
+    { 4, 18, 2, 1, prop = "crate" }, { 12, 25, 2, 1, prop = "barricade_wood" },       -- starting room
+    { 11, 4, 2, 2, prop = "barrel_toxic" }, { 30, 4, 2, 1, prop = "barricade_wood" }, -- northern rooms
+    { 48, 5, 3, 1, prop = "crate" },
+    { 11, 34, 2, 2, prop = "crate" }, { 28, 38, 3, 1, prop = "barrel_rusty" },        -- southern rooms
+    { 50, 37, 2, 2, prop = "barrel_toxic" },
 }
 
 local PLAYER_SPAWN = { 8, 21 }
@@ -65,10 +87,10 @@ local NEIGHBOR_X = { 1, -1, 0, 0, 1, 1, -1, -1 }
 local NEIGHBOR_Y = { 0, 0, 1, -1, 1, -1, 1, -1 }
 
 local tiles = {}        -- tile type per index
-local floorColors = {}  -- floor color per index
 local flowDistance = {} -- walking distance to the player, in tiles
 local queue = {}        -- BFS queue, reused between searches
 local flowTarget = nil  -- tile index the flow field currently leads to
+local canvas            -- the complete map, drawn once by renderToCanvas
 
 local Map = {
     width = COLS * TILE_SIZE,
@@ -88,26 +110,11 @@ local function tileCenter(tx, ty)
     return (tx + 0.5) * TILE_SIZE, (ty + 0.5) * TILE_SIZE
 end
 
-local function fillRect(rect, tileType, color)
+local function fillRect(rect, tileType)
     for ty = rect[2], rect[2] + rect[4] - 1 do
         for tx = rect[1], rect[1] + rect[3] - 1 do
-            local index = tileIndex(tx, ty)
-            tiles[index] = tileType
-            floorColors[index] = color
+            tiles[tileIndex(tx, ty)] = tileType
         end
-    end
-end
-
-function Map.load()
-    fillRect({ 0, 0, COLS, ROWS }, WALL)
-    for _, corridor in ipairs(CORRIDORS) do fillRect(corridor, FLOOR, COLOR_CORRIDOR) end
-    for _, room in ipairs(ROOMS) do fillRect(room, FLOOR, room.color) end
-    for _, crate in ipairs(CRATES) do fillRect(crate, CRATE) end
-
-    Map.playerX, Map.playerY = tileCenter(PLAYER_SPAWN[1], PLAYER_SPAWN[2])
-    for i, spawn in ipairs(ZOMBIE_SPAWNS) do
-        local x, y = tileCenter(spawn[1], spawn[2])
-        Map.spawnPoints[i] = { x = x, y = y }
     end
 end
 
@@ -227,51 +234,162 @@ end
 -- Drawing
 ---------------------------------------------------------------------------
 
-local function drawTile(tx, ty)
-    local x, y = tx * TILE_SIZE, ty * TILE_SIZE
-    local index = tileIndex(tx, ty)
-    local tile = tiles[index]
+local function loadImage(path)
+    return love.graphics.newImage(ASSET_PATH .. path)
+end
 
-    if tile == FLOOR then
-        love.graphics.setColor(floorColors[index])
-        love.graphics.rectangle("fill", x, y, TILE_SIZE, TILE_SIZE)
-        if (tx + ty) % 2 == 0 then
-            love.graphics.setColor(COLOR_GRID)
-            love.graphics.rectangle("fill", x, y, TILE_SIZE, TILE_SIZE)
-        end
-    elseif tile == CRATE then
-        love.graphics.setColor(COLOR_CRATE_EDGE)
-        love.graphics.rectangle("fill", x, y, TILE_SIZE, TILE_SIZE)
-        love.graphics.setColor(COLOR_CRATE)
-        love.graphics.rectangle("fill", x + 1, y + 1, TILE_SIZE - 2, TILE_SIZE - 4)
-    else
-        love.graphics.setColor(COLOR_WALL_TOP)
-        love.graphics.rectangle("fill", x, y, TILE_SIZE, TILE_SIZE)
-        -- Walls with open floor below show a darker front face.
-        if ty < ROWS - 1 and tiles[index + COLS] ~= WALL then
-            love.graphics.setColor(COLOR_WALL_FACE)
-            love.graphics.rectangle("fill", x, y + TILE_SIZE - WALL_FACE_HEIGHT, TILE_SIZE, WALL_FACE_HEIGHT)
+-- Points a quad at one tile of a tileset and draws it on the given map tile.
+local function drawTile(image, quad, column, row, tx, ty)
+    quad:setViewport(column * TILE_SIZE, row * TILE_SIZE, TILE_SIZE, TILE_SIZE)
+    love.graphics.draw(image, quad, tx * TILE_SIZE, ty * TILE_SIZE)
+end
+
+local function drawFloor(rect, variants, image, random)
+    local quad = love.graphics.newQuad(0, 0, TILE_SIZE, TILE_SIZE, image)
+    love.graphics.setColor(variants.tint or TINT_FLOOR)
+    for ty = rect[2], rect[2] + rect[4] - 1 do
+        for tx = rect[1], rect[1] + rect[3] - 1 do
+            local plain = random:random() < PLAIN_TILE_CHANCE
+            local variant = variants[plain and 1 or random:random(#variants)]
+            drawTile(image, quad, variant[1], variant[2], tx, ty)
         end
     end
 end
 
--- Draws only the tiles inside the given view rectangle.
-function Map.draw(viewX, viewY, viewW, viewH)
-    local firstCol = math.max(0, math.floor(viewX / TILE_SIZE))
-    local firstRow = math.max(0, math.floor(viewY / TILE_SIZE))
-    local lastCol = math.min(COLS - 1, math.floor((viewX + viewW) / TILE_SIZE))
-    local lastRow = math.min(ROWS - 1, math.floor((viewY + viewH) / TILE_SIZE))
+-- 1 if the tile corner is asphalt, 0 if it lies in a dirt patch.
+local function asphaltCorner(cornerX, cornerY)
+    local noise = love.math.noise(cornerX * DIRT_NOISE_SCALE, cornerY * DIRT_NOISE_SCALE)
+    return noise < DIRT_NOISE_LIMIT and 1 or 0
+end
 
-    for ty = firstRow, lastRow do
-        for tx = firstCol, lastCol do
-            drawTile(tx, ty)
+-- Wang tiles: the terrain is chosen per tile corner and the 4 corners together
+-- form a 4-bit index into the 4x4 tileset. Neighboring tiles share corners, so
+-- the dirt and asphalt edges always line up.
+local function drawWangFloor(rect, image)
+    local quad = love.graphics.newQuad(0, 0, TILE_SIZE, TILE_SIZE, image)
+    love.graphics.setColor(TINT_FLOOR)
+    for ty = rect[2], rect[2] + rect[4] - 1 do
+        for tx = rect[1], rect[1] + rect[3] - 1 do
+            local index = asphaltCorner(tx, ty) + asphaltCorner(tx + 1, ty) * 2
+                + asphaltCorner(tx, ty + 1) * 4 + asphaltCorner(tx + 1, ty + 1) * 8
+            drawTile(image, quad, index % 4, math.floor(index / 4), tx, ty)
         end
     end
+end
 
-    love.graphics.setColor(COLOR_SPAWN)
-    for _, spawn in ipairs(Map.spawnPoints) do
-        love.graphics.circle("fill", spawn.x, spawn.y, TILE_SIZE / 2)
+local function drawFloors(random)
+    local ground = loadImage("tiles/ground_basic.png")
+    local wang = loadImage("tiles/wang_dirt_asphalt.png")
+    for _, corridor in ipairs(CORRIDORS) do drawFloor(corridor, FLOORS.asphalt, ground, random) end
+    for _, room in ipairs(ROOMS) do
+        if room.floor == "wang" then
+            drawWangFloor(room, wang)
+        else
+            drawFloor(room, FLOORS[room.floor], ground, random)
+        end
     end
+end
+
+local function isWall(tx, ty)
+    if tx < 0 or ty < 0 or tx >= COLS or ty >= ROWS then return true end
+    return tiles[tileIndex(tx, ty)] == WALL
+end
+
+-- Dark outline on every side of a wall tile that borders open floor.
+local function drawWallEdges(tx, ty)
+    local x, y = tx * TILE_SIZE, ty * TILE_SIZE
+    local far = TILE_SIZE - WALL_EDGE_WIDTH
+    love.graphics.setColor(COLOR_WALL_EDGE)
+    if not isWall(tx, ty - 1) then love.graphics.rectangle("fill", x, y, TILE_SIZE, WALL_EDGE_WIDTH) end
+    if not isWall(tx, ty + 1) then love.graphics.rectangle("fill", x, y + far, TILE_SIZE, WALL_EDGE_WIDTH) end
+    if not isWall(tx - 1, ty) then love.graphics.rectangle("fill", x, y, WALL_EDGE_WIDTH, TILE_SIZE) end
+    if not isWall(tx + 1, ty) then love.graphics.rectangle("fill", x + far, y, WALL_EDGE_WIDTH, TILE_SIZE) end
+end
+
+-- Walls are dark concrete. Where the floor lies south of a wall its front is
+-- visible and covered with concrete barriers (2 tiles wide, drawn as 2 halves).
+local function drawWalls()
+    local concrete = loadImage("tiles/block_concrete_on_grass.png")
+    local barrier = loadImage("props/barrier_concrete.png")
+    local concreteQuad = love.graphics.newQuad(0, 0, TILE_SIZE, TILE_SIZE, concrete)
+    local barrierQuad = love.graphics.newQuad(0, 0, TILE_SIZE, TILE_SIZE, barrier)
+
+    for ty = 0, ROWS - 1 do
+        local frontTiles = 0 -- length of the current run of visible wall fronts
+        for tx = 0, COLS - 1 do
+            if isWall(tx, ty) then
+                love.graphics.setColor(TINT_WALL)
+                drawTile(concrete, concreteQuad, 1, 1, tx, ty) -- center of the 3x3 block
+                drawWallEdges(tx, ty)
+            end
+            if isWall(tx, ty) and not isWall(tx, ty + 1) then
+                love.graphics.setColor(1, 1, 1)
+                drawTile(barrier, barrierQuad, frontTiles % 2, 0, tx, ty)
+                frontTiles = frontTiles + 1
+            else
+                frontTiles = 0
+            end
+        end
+    end
+end
+
+local function drawObstacles()
+    love.graphics.setColor(1, 1, 1)
+    for _, rect in ipairs(OBSTACLES) do
+        local image = loadImage("props/" .. rect.prop .. ".png")
+        for ty = rect[2], rect[2] + rect[4] - 1 do
+            for tx = rect[1], rect[1] + rect[3] - 1, image:getWidth() / TILE_SIZE do
+                love.graphics.draw(image, tx * TILE_SIZE, ty * TILE_SIZE)
+            end
+        end
+    end
+end
+
+-- Blood stains mark the places where zombies appear.
+local function drawSpawnDecals(random)
+    local decals = loadImage("decals/ground_decals.png")
+    local quad = love.graphics.newQuad(0, 0, TILE_SIZE, TILE_SIZE, decals)
+    local bloodVariants = decals:getWidth() / TILE_SIZE -- the first row is all blood
+    love.graphics.setColor(TINT_DECAL)
+    for _, spawn in ipairs(ZOMBIE_SPAWNS) do
+        drawTile(decals, quad, random:random(bloodVariants) - 1, 0, spawn[1], spawn[2])
+    end
+end
+
+-- The map never changes, so it is painted once into a canvas. Each frame then
+-- needs a single draw call instead of one per tile.
+local function renderToCanvas()
+    local random = love.math.newRandomGenerator(DECOR_SEED)
+    canvas = love.graphics.newCanvas(Map.width, Map.height)
+    love.graphics.setCanvas(canvas)
+    drawFloors(random)
+    drawSpawnDecals(random)
+    drawWalls()
+    drawObstacles()
+    love.graphics.setCanvas()
+end
+
+function Map.draw()
+    love.graphics.setColor(1, 1, 1)
+    love.graphics.draw(canvas)
+end
+
+---------------------------------------------------------------------------
+-- Loading
+---------------------------------------------------------------------------
+
+function Map.load()
+    fillRect({ 0, 0, COLS, ROWS }, WALL)
+    for _, corridor in ipairs(CORRIDORS) do fillRect(corridor, FLOOR) end
+    for _, room in ipairs(ROOMS) do fillRect(room, FLOOR) end
+    for _, obstacle in ipairs(OBSTACLES) do fillRect(obstacle, OBSTACLE) end
+
+    Map.playerX, Map.playerY = tileCenter(PLAYER_SPAWN[1], PLAYER_SPAWN[2])
+    for i, spawn in ipairs(ZOMBIE_SPAWNS) do
+        local x, y = tileCenter(spawn[1], spawn[2])
+        Map.spawnPoints[i] = { x = x, y = y }
+    end
+    renderToCanvas()
 end
 
 return Map

@@ -2,16 +2,19 @@
 
 local Utils = require("src.utils")
 local Map = require("src.map")
+local Sprite = require("src.sprite")
 
 -- Zombie variants. "unlock" is the survival time (seconds) at which a type starts
 -- to appear and "weight" its relative spawn chance. Keep radius below half a tile.
+-- The tank is drawn at 4/3 size: with the 3x camera that is exactly 4 screen
+-- pixels per sprite pixel, so it stays sharp.
 local TYPES = {
     { name = "walker", unlock = 0, weight = 6, radius = 6, health = 60, speed = 48, damage = 10,
-      color = { 0.36, 0.62, 0.28 } },
+      sprite = "zombie_civilian", scale = 1 },
     { name = "runner", unlock = 25, weight = 3, radius = 5, health = 40, speed = 82, damage = 8,
-      color = { 0.66, 0.85, 0.25 } },
+      sprite = "zombie_jogger", scale = 1 },
     { name = "tank", unlock = 50, weight = 1.5, radius = 7.5, health = 200, speed = 34, damage = 25,
-      color = { 0.13, 0.38, 0.22 } },
+      sprite = "zombie_brute", scale = 4 / 3 },
 }
 
 -- Difficulty scaling: everything below is driven by the threat level.
@@ -26,14 +29,18 @@ local MAX_ZOMBIES = 80
 local MIN_SPAWN_DISTANCE = 250      -- keeps spawns outside the visible area
 
 local HIT_FLASH_TIME = 0.1
-local ARM_LENGTH = 5
-local COLOR_FLASH = { 1, 0.9, 0.9 }
-local COLOR_OUTLINE = { 0.05, 0.09, 0.05 }
+local COLOR_FLASH = { 1, 0.85, 0.8, 0.8 }
+local FEET_OFFSET = 1           -- the sprite stands slightly below its collision box
+local ANIMATION_BASE_SPEED = 48 -- movement speed at which clips play at normal rate
 
 local Zombie = { list = {}, kills = 0 }
 Zombie.__index = Zombie -- missing fields of an instance are looked up in Zombie
 
 local spawnTimer = 0
+
+function Zombie.load()
+    for _, kind in ipairs(TYPES) do kind.sheet = Sprite.load(kind.sprite) end
+end
 
 ---------------------------------------------------------------------------
 -- Single zombie
@@ -45,12 +52,15 @@ function Zombie.new(kind, x, y, level)
         x = x,
         y = y,
         radius = kind.radius,
-        color = kind.color,
+        sheet = kind.sheet,
+        scale = kind.scale,
         damage = kind.damage,
         speed = kind.speed * speedFactor,
         health = kind.health * (1 + HEALTH_PER_LEVEL * (level - 1)),
         angle = 0,
         flashTimer = 0,
+        action = "walk",
+        animationTime = love.math.random(), -- random start, so the horde is not in step
     }, Zombie)
 end
 
@@ -80,34 +90,25 @@ end
 
 function Zombie:update(dt, player)
     self.flashTimer = math.max(0, self.flashTimer - dt)
+    self.animationTime = self.animationTime + dt * self.speed / ANIMATION_BASE_SPEED
 
     if Utils.boxesOverlap(self.x, self.y, self.radius, player.x, player.y, player.radius) then
+        self.action = "attack"
         self.angle = Utils.angle(self.x, self.y, player.x, player.y)
         player:takeDamage(self.damage)
         return
     end
 
+    self.action = "walk"
     local targetX, targetY = Map.chasePoint(self.x, self.y, self.radius, player.x, player.y)
     self.angle = Utils.angle(self.x, self.y, targetX, targetY)
     self:moveTowards(targetX, targetY, dt)
 end
 
 function Zombie:draw()
-    local x, y, radius = self.x, self.y, self.radius
-    local color = self.flashTimer > 0 and COLOR_FLASH or self.color
-
-    -- Two arms stretched out towards the target
-    love.graphics.setColor(color)
-    local reach = radius + ARM_LENGTH
-    for side = -1, 1, 2 do
-        local armAngle = self.angle + side * 0.5
-        love.graphics.line(x, y, x + math.cos(armAngle) * reach, y + math.sin(armAngle) * reach)
-    end
-
-    love.graphics.setColor(COLOR_OUTLINE)
-    love.graphics.circle("fill", x, y, radius + 1)
-    love.graphics.setColor(color)
-    love.graphics.circle("fill", x, y, radius)
+    self.sheet:draw(self.action, Sprite.directionFromAngle(self.angle), self.animationTime,
+        self.x, self.y + self.radius + FEET_OFFSET, self.scale,
+        self.flashTimer > 0 and COLOR_FLASH or nil)
 end
 
 ---------------------------------------------------------------------------
@@ -181,6 +182,10 @@ local function separateZombies()
     end
 end
 
+local function isFurtherBack(a, b)
+    return a.y < b.y
+end
+
 function Zombie.reset()
     for i = #Zombie.list, 1, -1 do Zombie.list[i] = nil end
     Zombie.kills = 0
@@ -202,6 +207,7 @@ function Zombie.updateAll(dt, player, elapsed)
         end
     end
     separateZombies()
+    table.sort(Zombie.list, isFurtherBack) -- zombies closer to the viewer are drawn last
 end
 
 function Zombie.drawAll()
