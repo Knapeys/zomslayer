@@ -232,7 +232,6 @@ local SOUNDS = {
 ---------------------------------------------------------------------------
 
 local BASS_NOTE = 82.41 -- E2 in Hz
-local BEATS_PER_BAR = 4
 local STEPS_PER_BEAT = 4
 local _ = false -- a rest
 
