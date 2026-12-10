@@ -1,0 +1,211 @@
+-- Zombie class (metatable-based) plus the horde: spawning, difficulty, updates.
+
+local Utils = require("src.utils")
+local Map = require("src.map")
+
+-- Zombie variants. "unlock" is the survival time (seconds) at which a type starts
+-- to appear and "weight" its relative spawn chance. Keep radius below half a tile.
+local TYPES = {
+    { name = "walker", unlock = 0, weight = 6, radius = 6, health = 60, speed = 48, damage = 10,
+      color = { 0.36, 0.62, 0.28 } },
+    { name = "runner", unlock = 25, weight = 3, radius = 5, health = 40, speed = 82, damage = 8,
+      color = { 0.66, 0.85, 0.25 } },
+    { name = "tank", unlock = 50, weight = 1.5, radius = 7.5, health = 200, speed = 34, damage = 25,
+      color = { 0.13, 0.38, 0.22 } },
+}
+
+-- Difficulty scaling: everything below is driven by the threat level.
+local THREAT_DURATION = 20          -- seconds per threat level
+local SPAWN_INTERVAL = 2.0          -- seconds between spawns at level 1
+local SPAWN_INTERVAL_FACTOR = 0.87  -- interval multiplier per level
+local MIN_SPAWN_INTERVAL = 0.3
+local HEALTH_PER_LEVEL = 0.12       -- +12% health per level
+local SPEED_PER_LEVEL = 0.05        -- +5% speed per level
+local MAX_SPEED_FACTOR = 1.6        -- runners stay slower than the player
+local MAX_ZOMBIES = 80
+local MIN_SPAWN_DISTANCE = 250      -- keeps spawns outside the visible area
+
+local HIT_FLASH_TIME = 0.1
+local ARM_LENGTH = 5
+local COLOR_FLASH = { 1, 0.9, 0.9 }
+local COLOR_OUTLINE = { 0.05, 0.09, 0.05 }
+
+local Zombie = { list = {}, kills = 0 }
+Zombie.__index = Zombie -- missing fields of an instance are looked up in Zombie
+
+local spawnTimer = 0
+
+---------------------------------------------------------------------------
+-- Single zombie
+---------------------------------------------------------------------------
+
+function Zombie.new(kind, x, y, level)
+    local speedFactor = math.min(1 + SPEED_PER_LEVEL * (level - 1), MAX_SPEED_FACTOR)
+    return setmetatable({
+        x = x,
+        y = y,
+        radius = kind.radius,
+        color = kind.color,
+        damage = kind.damage,
+        speed = kind.speed * speedFactor,
+        health = kind.health * (1 + HEALTH_PER_LEVEL * (level - 1)),
+        angle = 0,
+        flashTimer = 0,
+    }, Zombie)
+end
+
+function Zombie:takeDamage(amount)
+    self.health = self.health - amount
+    self.flashTimer = HIT_FLASH_TIME
+end
+
+function Zombie:moveTowards(targetX, targetY, dt)
+    local toX, toY = targetX - self.x, targetY - self.y
+    local distance = math.sqrt(toX * toX + toY * toY)
+    if distance == 0 then return end
+
+    local step = math.min(self.speed * dt, distance)
+    local dx, dy = toX / distance * step, toY / distance * step
+    local newX, newY = Map.moveBox(self.x, self.y, self.radius, dx, dy)
+
+    -- If a corner blocks one axis, spend the full step on the other axis.
+    -- This slides big zombies around corners without slowing down.
+    if newX ~= self.x + dx then
+        newX, newY = Map.moveBox(newX, self.y, self.radius, 0, Utils.clamp(toY, -step, step))
+    elseif newY ~= self.y + dy then
+        newX, newY = Map.moveBox(self.x, newY, self.radius, Utils.clamp(toX, -step, step), 0)
+    end
+    self.x, self.y = newX, newY
+end
+
+function Zombie:update(dt, player)
+    self.flashTimer = math.max(0, self.flashTimer - dt)
+
+    if Utils.boxesOverlap(self.x, self.y, self.radius, player.x, player.y, player.radius) then
+        self.angle = Utils.angle(self.x, self.y, player.x, player.y)
+        player:takeDamage(self.damage)
+        return
+    end
+
+    local targetX, targetY = Map.chasePoint(self.x, self.y, self.radius, player.x, player.y)
+    self.angle = Utils.angle(self.x, self.y, targetX, targetY)
+    self:moveTowards(targetX, targetY, dt)
+end
+
+function Zombie:draw()
+    local x, y, radius = self.x, self.y, self.radius
+    local color = self.flashTimer > 0 and COLOR_FLASH or self.color
+
+    -- Two arms stretched out towards the target
+    love.graphics.setColor(color)
+    local reach = radius + ARM_LENGTH
+    for side = -1, 1, 2 do
+        local armAngle = self.angle + side * 0.5
+        love.graphics.line(x, y, x + math.cos(armAngle) * reach, y + math.sin(armAngle) * reach)
+    end
+
+    love.graphics.setColor(COLOR_OUTLINE)
+    love.graphics.circle("fill", x, y, radius + 1)
+    love.graphics.setColor(color)
+    love.graphics.circle("fill", x, y, radius)
+end
+
+---------------------------------------------------------------------------
+-- Horde
+---------------------------------------------------------------------------
+
+function Zombie.threatLevel(elapsed)
+    return 1 + math.floor(elapsed / THREAT_DURATION)
+end
+
+-- Weighted random choice among the types unlocked so far.
+local function pickType(elapsed)
+    local totalWeight = 0
+    for _, kind in ipairs(TYPES) do
+        if elapsed >= kind.unlock then totalWeight = totalWeight + kind.weight end
+    end
+
+    local roll = love.math.random() * totalWeight
+    for _, kind in ipairs(TYPES) do
+        if elapsed >= kind.unlock then
+            roll = roll - kind.weight
+            if roll <= 0 then return kind end
+        end
+    end
+    return TYPES[1]
+end
+
+-- Starts at a random spawn point and takes the first one far from the player.
+local function pickSpawnPoint(player)
+    local points = Map.spawnPoints
+    local offset = love.math.random(#points)
+    for i = 1, #points do
+        local point = points[(offset + i) % #points + 1]
+        if Utils.distSq(point.x, point.y, player.x, player.y) > MIN_SPAWN_DISTANCE * MIN_SPAWN_DISTANCE then
+            return point
+        end
+    end
+end
+
+local function updateSpawning(dt, player, elapsed)
+    spawnTimer = spawnTimer - dt
+    if spawnTimer > 0 or #Zombie.list >= MAX_ZOMBIES then return end
+
+    local level = Zombie.threatLevel(elapsed)
+    spawnTimer = math.max(MIN_SPAWN_INTERVAL, SPAWN_INTERVAL * SPAWN_INTERVAL_FACTOR ^ (level - 1))
+
+    local point = pickSpawnPoint(player)
+    if point then
+        table.insert(Zombie.list, Zombie.new(pickType(elapsed), point.x, point.y, level))
+    end
+end
+
+-- Pushes overlapping zombies apart so the horde does not merge into one blob.
+local function separateZombies()
+    local list = Zombie.list
+    for i = 1, #list - 1 do
+        local a = list[i]
+        for j = i + 1, #list do
+            local b = list[j]
+            local minDistance = a.radius + b.radius
+            local distanceSq = Utils.distSq(a.x, a.y, b.x, b.y)
+            if distanceSq < minDistance * minDistance then
+                local distance = math.sqrt(distanceSq) -- only needed for real overlaps
+                local nx, ny = 1, 0                    -- fallback for identical positions
+                if distance > 0 then nx, ny = (b.x - a.x) / distance, (b.y - a.y) / distance end
+                local push = (minDistance - distance) / 2
+                a.x, a.y = Map.moveBox(a.x, a.y, a.radius, -nx * push, -ny * push)
+                b.x, b.y = Map.moveBox(b.x, b.y, b.radius, nx * push, ny * push)
+            end
+        end
+    end
+end
+
+function Zombie.reset()
+    for i = #Zombie.list, 1, -1 do Zombie.list[i] = nil end
+    Zombie.kills = 0
+    spawnTimer = 0
+end
+
+function Zombie.updateAll(dt, player, elapsed)
+    updateSpawning(dt, player, elapsed)
+    Map.updateFlowField(player.x, player.y)
+
+    -- Backwards, because table.remove shifts the elements after index i.
+    for i = #Zombie.list, 1, -1 do
+        local zombie = Zombie.list[i]
+        if zombie.health <= 0 then
+            table.remove(Zombie.list, i)
+            Zombie.kills = Zombie.kills + 1
+        else
+            zombie:update(dt, player)
+        end
+    end
+    separateZombies()
+end
+
+function Zombie.drawAll()
+    for _, zombie in ipairs(Zombie.list) do zombie:draw() end
+end
+
+return Zombie
