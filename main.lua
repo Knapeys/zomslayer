@@ -7,6 +7,7 @@ local Map = require("src.map")
 local Player = require("src.player")
 local Zombie = require("src.zombie")
 local Bullet = require("src.bullet")
+local Pickup = require("src.pickup")
 local UI = require("src.ui")
 
 local MAX_DT = 1 / 30 -- long frames are cut so nothing can jump through a wall
@@ -22,6 +23,7 @@ local function reset()
     player = Player.new(Map.playerX, Map.playerY)
     Zombie.reset()
     Bullet.reset()
+    Pickup.reset()
     Camera.follow(player.x, player.y, Map.width, Map.height)
 end
 
@@ -34,6 +36,7 @@ function love.load()
     love.mouse.setVisible(false)
     Map.load()
     Player.load()
+    Pickup.load()
     Zombie.load()
     UI.load()
     reset()
@@ -49,6 +52,7 @@ function love.update(dt)
     aimAtMouse()
     if love.mouse.isDown(FIRE_BUTTON) then player:shoot() end
 
+    Pickup.updateAll(dt, player)
     Bullet.updateAll(dt)
     Zombie.updateAll(dt, player, elapsed)
 
@@ -58,6 +62,7 @@ end
 function love.draw()
     Camera.attach()
     Map.draw()
+    Pickup.drawAll()
     Bullet.drawAll()
     Zombie.drawAll()
     player:draw()
@@ -69,7 +74,21 @@ function love.draw()
 end
 
 function love.keypressed(key)
-    if key == "r" and state == "gameover" then reset() end
+    if state == "gameover" then
+        if key == "r" then reset() end
+        return
+    end
+
+    local slot = tonumber(key)
+    if key == "r" then
+        player:startReload()
+    elseif slot then
+        player:selectSlot(slot)
+    end
+end
+
+function love.wheelmoved(_, y)
+    if state == "playing" and y ~= 0 then player:cycleGun(y > 0 and -1 or 1) end
 end
 
 -- Catches clicks shorter than one frame; holding the button is handled in update.

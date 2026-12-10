@@ -9,6 +9,21 @@ local SIDEWAYS_BIAS = 1.1
 
 local SHADOW_COLOR = { 0, 0, 0, 0.35 }
 
+-- Colors of the pixel patterns used by Sprite.fromPixels. "." is transparent.
+local PIXEL_COLORS = {
+    k = { 0.06, 0.05, 0.08 }, -- outline
+    d = { 0.25, 0.25, 0.30 }, -- dark metal
+    g = { 0.45, 0.45, 0.50 }, -- metal
+    l = { 0.72, 0.72, 0.76 }, -- bright metal
+    b = { 0.42, 0.24, 0.12 }, -- wood
+    B = { 0.62, 0.38, 0.18 }, -- bright wood
+    w = { 0.95, 0.93, 0.86 }, -- white
+    r = { 0.85, 0.14, 0.12 }, -- red
+    G = { 0.24, 0.42, 0.26 }, -- green
+    o = { 1.00, 0.50, 0.10 }, -- orange
+    y = { 1.00, 0.85, 0.30 }, -- yellow
+}
+
 -- Blends the sprite towards a flat color (flash.a = strength) but keeps its shape.
 local FLASH_SHADER = [[
     uniform vec4 flash;
@@ -107,6 +122,18 @@ function Sprite.load(name)
         height = data.frame_height,
     }, Sprite)
     return cache[name]
+end
+
+-- Builds a small image from a list of strings with one character per pixel.
+function Sprite.fromPixels(rows)
+    local data = love.image.newImageData(#rows[1], #rows)
+    for y, row in ipairs(rows) do
+        for x = 1, #row do
+            local color = PIXEL_COLORS[row:sub(x, x)]
+            if color then data:setPixel(x - 1, y - 1, color[1], color[2], color[3], 1) end
+        end
+    end
+    return love.graphics.newImage(data)
 end
 
 ---------------------------------------------------------------------------

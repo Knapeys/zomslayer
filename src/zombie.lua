@@ -9,20 +9,20 @@ local Sprite = require("src.sprite")
 -- The tank is drawn at 4/3 size: with the 3x camera that is exactly 4 screen
 -- pixels per sprite pixel, so it stays sharp.
 local TYPES = {
-    { name = "walker", unlock = 0, weight = 6, radius = 6, health = 60, speed = 48, damage = 10,
+    { name = "walker", unlock = 0, weight = 6, radius = 6, health = 85, speed = 52, damage = 14,
       sprite = "zombie_civilian", scale = 1 },
-    { name = "runner", unlock = 25, weight = 3, radius = 5, health = 40, speed = 82, damage = 8,
+    { name = "runner", unlock = 20, weight = 3, radius = 5, health = 60, speed = 84, damage = 11,
       sprite = "zombie_jogger", scale = 1 },
-    { name = "tank", unlock = 50, weight = 1.5, radius = 7.5, health = 200, speed = 34, damage = 25,
+    { name = "tank", unlock = 45, weight = 1.5, radius = 7.5, health = 260, speed = 36, damage = 30,
       sprite = "zombie_brute", scale = 4 / 3 },
 }
 
 -- Difficulty scaling: everything below is driven by the threat level.
 local THREAT_DURATION = 20          -- seconds per threat level
-local SPAWN_INTERVAL = 2.0          -- seconds between spawns at level 1
+local SPAWN_INTERVAL = 1.7          -- seconds between spawns at level 1
 local SPAWN_INTERVAL_FACTOR = 0.87  -- interval multiplier per level
-local MIN_SPAWN_INTERVAL = 0.3
-local HEALTH_PER_LEVEL = 0.12       -- +12% health per level
+local MIN_SPAWN_INTERVAL = 0.35
+local HEALTH_PER_LEVEL = 0.08       -- +8% health per level
 local SPEED_PER_LEVEL = 0.05        -- +5% speed per level
 local MAX_SPEED_FACTOR = 1.6        -- runners stay slower than the player
 local MAX_ZOMBIES = 80

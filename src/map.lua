@@ -109,6 +109,7 @@ end
 local function tileCenter(tx, ty)
     return (tx + 0.5) * TILE_SIZE, (ty + 0.5) * TILE_SIZE
 end
+Map.tileCenter = tileCenter
 
 local function fillRect(rect, tileType)
     for ty = rect[2], rect[2] + rect[4] - 1 do
