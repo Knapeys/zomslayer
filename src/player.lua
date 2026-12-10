@@ -2,18 +2,23 @@
 
 local Utils = require("src.utils")
 local Map = require("src.map")
+local Camera = require("src.camera")
+local Effects = require("src.effects")
 local Bullet = require("src.bullet")
 local Sprite = require("src.sprite")
 
 -- Weapons are plain data: a new weapon is a new entry here plus its name in
 -- WEAPON_ORDER. Times are in seconds and angles in radians.
 --   spread: full cone angle of all pellets, jitter: random angle per pellet
+--   shake, shakeTime: screen shake per shot, kick: visual recoil in pixels
+--   knockback: push per pellet, brutal: kills tear zombies apart
 --   gripX, barrelY: pixel of the pattern that is held in the hand / on the aim line
 local WEAPONS = {
     pistol = {
         label = "PISTOL", infinite = true, -- endless reserve, but it still reloads
         pellets = 1, spread = 0, jitter = 0.02, damage = 25, speed = 480,
         cooldown = 0.28, magazineSize = 12, reloadTime = 1.0,
+        shake = 2, shakeTime = 0.08, kick = 2, knockback = 60,
         gripX = 2, barrelY = 2,
         pixels = {
             "kkkkkkkk",
@@ -28,6 +33,7 @@ local WEAPONS = {
         label = "SHOTGUN",
         pellets = 6, spread = 0.32, jitter = 0.05, damage = 24, speed = 420,
         cooldown = 0.65, magazineSize = 6, reloadTime = 1.6,
+        shake = 10, shakeTime = 0.28, kick = 5, knockback = 75, brutal = true,
         startReserve = 24, maxReserve = 36,
         gripX = 5, barrelY = 2,
         pixels = {
@@ -42,6 +48,7 @@ local WEAPONS = {
         label = "SMG",
         pellets = 1, spread = 0, jitter = 0.14, damage = 18, speed = 480,
         cooldown = 0.11, magazineSize = 30, reloadTime = 1.4,
+        shake = 3, shakeTime = 0.1, kick = 1.5, knockback = 30,
         startReserve = 90, maxReserve = 150,
         gripX = 5, barrelY = 2.5,
         pixels = {
@@ -85,6 +92,8 @@ local WALK_MIN_SPEED = 20     -- slower than this shows the idle animation
 local HOLD_DISTANCE = 4       -- distance from the body to the weapon grip
 local HOLD_HEIGHT = 2         -- the hands are slightly below the body center
 local MUZZLE_FLASH_TIME = 0.05
+local KICK_TIME = 0.12        -- how long the gun needs to return after a shot
+local HURT_SHAKE, HURT_SHAKE_TIME = 12, 0.3
 
 local COLOR_HURT = { 1, 0.1, 0.1, 0.65 }
 local COLOR_MARKER = { 1, 0.5, 0.1, 0.8 }
@@ -131,6 +140,7 @@ function Player.new(x, y)
         shootTimer = 0,  -- remaining weapon cooldown
         reloadTimer = 0, -- remaining reload time, 0 when not reloading
         flashTimer = 0,  -- remaining muzzle flash time
+        kickTimer = 0,   -- remaining recoil time
         stimTimer = 0,   -- remaining Combat Stim time
         animationTime = 0,
     }, Player)
@@ -179,6 +189,7 @@ function Player:update(dt)
     -- from its cooldown, so the fire rate does not depend on the frame rate.
     self.shootTimer = math.max(-dt, self.shootTimer - dt)
     self.flashTimer = math.max(0, self.flashTimer - dt)
+    self.kickTimer = math.max(0, self.kickTimer - dt)
     self.stimTimer = math.max(0, self.stimTimer - dt)
     self:updateReload(dt)
     self:move(dt)
@@ -197,12 +208,16 @@ function Player:shoot()
 
     self.shootTimer = self.shootTimer + gun.cooldown * (stimmed and STIM_COOLDOWN_FACTOR or 1)
     self.flashTimer = MUZZLE_FLASH_TIME
+    self.kickTimer = KICK_TIME
     if not stimmed then gun.magazine = gun.magazine - 1 end
+    Camera.shake(gun.shake, gun.shakeTime)
+    Effects.shellCasing(self.x, self.y, self.angle)
 
+    local isBrutal = gun.brutal or stimmed
     for i = 1, gun.pellets do
         local offset = (i - 0.5) / gun.pellets - 0.5 -- between -0.5 and 0.5
         local jitter = (love.math.random() - 0.5) * gun.jitter
-        Bullet.spawn(self.x, self.y, self.angle + offset * gun.spread + jitter, gun.speed, gun.damage)
+        Bullet.spawn(self.x, self.y, self.angle + offset * gun.spread + jitter, gun, isBrutal)
     end
 end
 
@@ -307,6 +322,7 @@ function Player:takeDamage(amount)
     if self.hurtTimer > 0 then return end
     self.health = math.max(0, self.health - amount)
     self.hurtTimer = INVULNERABLE_TIME
+    Camera.shake(HURT_SHAKE, HURT_SHAKE_TIME)
 end
 
 function Player:isDead()
@@ -327,8 +343,9 @@ end
 function Player:drawGun()
     local gun = self.gun
     local dirX, dirY = math.cos(self.angle), math.sin(self.angle)
-    local handX = self.x + dirX * HOLD_DISTANCE
-    local handY = self.y + dirY * HOLD_DISTANCE + HOLD_HEIGHT
+    local hold = HOLD_DISTANCE - gun.kick * self.kickTimer / KICK_TIME -- pushed back by a shot
+    local handX = self.x + dirX * hold
+    local handY = self.y + dirY * hold + HOLD_HEIGHT
     local mirror = dirX < 0 and -1 or 1
 
     love.graphics.setColor(1, 1, 1)

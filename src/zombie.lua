@@ -3,17 +3,19 @@
 local Utils = require("src.utils")
 local Map = require("src.map")
 local Sprite = require("src.sprite")
+local Effects = require("src.effects")
 
 -- Zombie variants. "unlock" is the survival time (seconds) at which a type starts
 -- to appear and "weight" its relative spawn chance. Keep radius below half a tile.
+-- Heavier types (mass) are pushed back less by bullets.
 -- The tank is drawn at 4/3 size: with the 3x camera that is exactly 4 screen
 -- pixels per sprite pixel, so it stays sharp.
 local TYPES = {
-    { name = "walker", unlock = 0, weight = 6, radius = 6, health = 85, speed = 52, damage = 14,
+    { name = "walker", unlock = 0, weight = 6, radius = 6, mass = 1, health = 85, speed = 52, damage = 14,
       sprite = "zombie_civilian", scale = 1 },
-    { name = "runner", unlock = 20, weight = 3, radius = 5, health = 60, speed = 84, damage = 11,
+    { name = "runner", unlock = 20, weight = 3, radius = 5, mass = 0.8, health = 60, speed = 84, damage = 11,
       sprite = "zombie_jogger", scale = 1 },
-    { name = "tank", unlock = 45, weight = 1.5, radius = 7.5, health = 260, speed = 36, damage = 30,
+    { name = "tank", unlock = 45, weight = 1.5, radius = 7.5, mass = 2.5, health = 260, speed = 36, damage = 30,
       sprite = "zombie_brute", scale = 4 / 3 },
 }
 
@@ -29,6 +31,16 @@ local MAX_ZOMBIES = 80
 local MIN_SPAWN_DISTANCE = 250      -- keeps spawns outside the visible area
 
 local HIT_FLASH_TIME = 0.1
+
+-- Knockback is a velocity that fades out quickly. The maximum keeps a step below
+-- one tile, which Map.moveBox needs to stop zombies at walls.
+local KNOCKBACK_DRAG = 9
+local MAX_KNOCKBACK = 380
+local MIN_KNOCKBACK = 5 -- slower pushes are ignored
+
+-- Intensity of the permanent blood stains
+local BLOOD_HIT, BLOOD_DEATH, BLOOD_BRUTAL_DEATH = 0.12, 1, 2
+
 local COLOR_FLASH = { 1, 0.85, 0.8, 0.8 }
 local FEET_OFFSET = 1           -- the sprite stands slightly below its collision box
 local ANIMATION_BASE_SPEED = 48 -- movement speed at which clips play at normal rate
@@ -52,6 +64,7 @@ function Zombie.new(kind, x, y, level)
         x = x,
         y = y,
         radius = kind.radius,
+        mass = kind.mass,
         sheet = kind.sheet,
         scale = kind.scale,
         damage = kind.damage,
@@ -59,14 +72,46 @@ function Zombie.new(kind, x, y, level)
         health = kind.health * (1 + HEALTH_PER_LEVEL * (level - 1)),
         angle = 0,
         flashTimer = 0,
+        pushX = 0, -- knockback velocity
+        pushY = 0,
         action = "walk",
         animationTime = love.math.random(), -- random start, so the horde is not in step
     }, Zombie)
 end
 
-function Zombie:takeDamage(amount)
-    self.health = self.health - amount
+function Zombie:takeHit(bullet)
+    self.health = self.health - bullet.damage
     self.flashTimer = HIT_FLASH_TIME
+    self.hitAngle = bullet.angle
+    self.diesBrutally = bullet.isBrutal
+
+    self:push(math.cos(bullet.angle), math.sin(bullet.angle), bullet.knockback / self.mass)
+    Effects.bloodSpray(bullet.x, bullet.y, bullet.angle)
+    Map.addBloodSplatter(self.x, self.y + self.radius, BLOOD_HIT)
+end
+
+-- Pushes add up, so all pellets of a close shotgun blast throw a zombie far back.
+function Zombie:push(dirX, dirY, speed)
+    local pushX, pushY = self.pushX + dirX * speed, self.pushY + dirY * speed
+    local total = math.sqrt(pushX * pushX + pushY * pushY)
+    local scale = total > MAX_KNOCKBACK and MAX_KNOCKBACK / total or 1
+    self.pushX, self.pushY = pushX * scale, pushY * scale
+end
+
+function Zombie:updateKnockback(dt)
+    if self.pushX == 0 and self.pushY == 0 then return end
+    self.x, self.y = Map.moveBox(self.x, self.y, self.radius, self.pushX * dt, self.pushY * dt)
+
+    local slowdown = 1 - KNOCKBACK_DRAG * dt
+    self.pushX, self.pushY = self.pushX * slowdown, self.pushY * slowdown
+    if self.pushX * self.pushX + self.pushY * self.pushY < MIN_KNOCKBACK * MIN_KNOCKBACK then
+        self.pushX, self.pushY = 0, 0
+    end
+end
+
+function Zombie:die()
+    Effects.zombieBurst(self.x, self.y + self.radius, self.hitAngle, self.diesBrutally)
+    Map.addBloodSplatter(self.x, self.y + self.radius, self.diesBrutally and BLOOD_BRUTAL_DEATH or BLOOD_DEATH)
 end
 
 function Zombie:moveTowards(targetX, targetY, dt)
@@ -91,6 +136,7 @@ end
 function Zombie:update(dt, player)
     self.flashTimer = math.max(0, self.flashTimer - dt)
     self.animationTime = self.animationTime + dt * self.speed / ANIMATION_BASE_SPEED
+    self:updateKnockback(dt)
 
     if Utils.boxesOverlap(self.x, self.y, self.radius, player.x, player.y, player.radius) then
         self.action = "attack"
@@ -200,6 +246,7 @@ function Zombie.updateAll(dt, player, elapsed)
     for i = #Zombie.list, 1, -1 do
         local zombie = Zombie.list[i]
         if zombie.health <= 0 then
+            zombie:die()
             table.remove(Zombie.list, i)
             Zombie.kills = Zombie.kills + 1
         else

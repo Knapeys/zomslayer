@@ -26,6 +26,13 @@ local TINT_DECAL = { 0.7, 0.7, 0.7 }
 local COLOR_WALL_EDGE = { 0.05, 0.05, 0.07 }
 local WALL_EDGE_WIDTH = 2
 
+-- Blood splatters. intensity 1 is a normal kill, see Map.addBloodSplatter.
+local BLOOD_DROPS = 40    -- number of drops
+local BLOOD_SPREAD = 5    -- standard deviation of the drop positions, in pixels
+local BLOOD_FLATTEN = 0.7 -- the ground is seen at an angle
+local BLOOD_MAX_SIZE = 3
+local BLOOD_COLORS = { { 0.30, 0.02, 0.04 }, { 0.38, 0.03, 0.05 }, { 0.22, 0.01, 0.03 } }
+
 -- Floor variants as { column, row } in tiles/ground_basic.png. The first one is
 -- the most common, the others add detail.
 local FLOORS = {
@@ -90,7 +97,8 @@ local tiles = {}        -- tile type per index
 local flowDistance = {} -- walking distance to the player, in tiles
 local queue = {}        -- BFS queue, reused between searches
 local flowTarget = nil  -- tile index the flow field currently leads to
-local canvas            -- the complete map, drawn once by renderToCanvas
+local cleanCanvas       -- the map without blood, drawn once by renderCleanMap
+local canvas            -- the visible map: a copy of cleanCanvas plus all blood
 
 local Map = {
     width = COLS * TILE_SIZE,
@@ -357,16 +365,44 @@ local function drawSpawnDecals(random)
     end
 end
 
--- The map never changes, so it is painted once into a canvas. Each frame then
--- needs a single draw call instead of one per tile.
-local function renderToCanvas()
+-- Walls and floors never change, so they are painted once into a canvas. Each
+-- frame then needs a single draw call instead of one per tile.
+local function renderCleanMap()
     local random = love.math.newRandomGenerator(DECOR_SEED)
-    canvas = love.graphics.newCanvas(Map.width, Map.height)
-    love.graphics.setCanvas(canvas)
+    cleanCanvas = love.graphics.newCanvas(Map.width, Map.height)
+    love.graphics.setCanvas(cleanCanvas)
     drawFloors(random)
     drawSpawnDecals(random)
     drawWalls()
     drawObstacles()
+    love.graphics.setCanvas()
+end
+
+-- Removes all blood by copying the clean map over the visible one.
+function Map.clearBlood()
+    love.graphics.setCanvas(canvas)
+    love.graphics.setColor(1, 1, 1)
+    love.graphics.draw(cleanCanvas)
+    love.graphics.setCanvas()
+end
+
+-- Paints blood permanently into the map canvas. The stains become part of the
+-- map image, so any number of them costs nothing when the map is drawn.
+function Map.addBloodSplatter(x, y, intensity)
+    local spread = BLOOD_SPREAD * math.sqrt(intensity)
+    love.graphics.setCanvas(canvas)
+    for _ = 1, math.ceil(BLOOD_DROPS * intensity) do
+        local size = love.math.random(BLOOD_MAX_SIZE)
+        local dropX = math.floor(love.math.randomNormal(spread, x))
+        local dropY = math.floor(love.math.randomNormal(spread * BLOOD_FLATTEN, y))
+        -- Only drops that lie completely on the floor, never on walls or crates
+        local far = size - 1
+        if not (Map.isSolidAt(dropX, dropY) or Map.isSolidAt(dropX + far, dropY)
+            or Map.isSolidAt(dropX, dropY + far) or Map.isSolidAt(dropX + far, dropY + far)) then
+            love.graphics.setColor(BLOOD_COLORS[love.math.random(#BLOOD_COLORS)])
+            love.graphics.rectangle("fill", dropX, dropY, size, size)
+        end
+    end
     love.graphics.setCanvas()
 end
 
@@ -390,7 +426,9 @@ function Map.load()
         local x, y = tileCenter(spawn[1], spawn[2])
         Map.spawnPoints[i] = { x = x, y = y }
     end
-    renderToCanvas()
+    renderCleanMap()
+    canvas = love.graphics.newCanvas(Map.width, Map.height)
+    Map.clearBlood()
 end
 
 return Map

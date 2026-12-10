@@ -8,6 +8,7 @@ local Player = require("src.player")
 local Zombie = require("src.zombie")
 local Bullet = require("src.bullet")
 local Pickup = require("src.pickup")
+local Effects = require("src.effects")
 local UI = require("src.ui")
 
 local MAX_DT = 1 / 30 -- long frames are cut so nothing can jump through a wall
@@ -24,6 +25,9 @@ local function reset()
     Zombie.reset()
     Bullet.reset()
     Pickup.reset()
+    Effects.reset()
+    Map.clearBlood()
+    Camera.stopShake()
     Camera.follow(player.x, player.y, Map.width, Map.height)
 end
 
@@ -43,8 +47,10 @@ function love.load()
 end
 
 function love.update(dt)
-    if state ~= "playing" then return end
     dt = math.min(dt, MAX_DT)
+    Camera.updateShake(dt) -- effects also finish on the Game Over screen
+    Effects.updateAll(dt)
+    if state ~= "playing" then return end
     elapsed = elapsed + dt
 
     player:update(dt)
@@ -62,10 +68,12 @@ end
 function love.draw()
     Camera.attach()
     Map.draw()
+    Effects.drawGround()
     Pickup.drawAll()
     Bullet.drawAll()
     Zombie.drawAll()
     player:draw()
+    Effects.drawAir()
     Camera.detach()
 
     UI.drawHUD(player, Zombie.kills, elapsed, Zombie.threatLevel(elapsed))
